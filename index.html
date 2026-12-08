@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viajes en Model Y</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Pantalla del auto: fondo oscuro, botones grandes (mín. 56px), texto legible a un brazo de distancia. */
+:root{--bg:#0f1419;--panel:#161d24;--line:#26313b;--ink:#e8edf2;--mute:#93a1ad;--acc:#3ea6ff;--ok:#4cc38a;--warn:#f2b84b;--bad:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:18px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#app{display:grid;grid-template-columns:minmax(360px,460px) 1fr;height:100vh}
+#side{overflow-y:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 18px 40px}
+#map{height:100%;background:#1b232b}
+h1{font-size:26px;margin:0 0 14px;line-height:1.1;display:flex;justify-content:space-between;align-items:center;gap:8px}
+label{display:block;font-size:15px;color:var(--mute);margin:12px 0 6px}
+input,select{width:100%;font-size:20px;padding:12px 14px;min-height:56px;border-radius:12px;border:1px solid var(--line);background:#0f1419;color:var(--ink)}
+input:focus,select:focus,button:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.row{display:flex;gap:10px;align-items:stretch}.row>*{flex:1}
+.resolved{font-size:14px;color:var(--mute);margin-top:4px;min-height:1em}
+button{font:inherit;font-size:19px;min-height:56px;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:#222c36;color:var(--ink);cursor:pointer}
+button:active{transform:scale(.98)}
+.primary{background:var(--acc);color:#04121f;font-weight:700;border:0;width:100%;margin-top:18px;font-size:22px;min-height:64px}
+.small{min-height:44px;font-size:16px;padding:6px 12px}
+.icon{flex:0 0 64px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rangev{display:flex;justify-content:space-between;font-size:15px;color:var(--mute)}
+.rangev b{color:var(--ink);font-size:20px}
+input[type=range]{padding:0;min-height:44px;border:0;background:none;accent-color:var(--acc)}
+.chk{display:flex;align-items:center;gap:12px;font-size:17px;color:var(--ink);margin-top:14px}
+.chk input{width:28px;height:28px;min-height:0}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+summary{font-size:17px;min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--mute)}
+#msg{margin-top:14px;font-size:16px}
+.err{color:var(--bad)}.warnt{color:var(--warn)}
+#sum{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:18px}
+.kpi{background:#0f1419;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.kpi span{display:block;font-size:13px;color:var(--mute)}.kpi b{font-size:24px;white-space:nowrap}
+ol#plan{list-style:none;padding:0;margin:18px 0 0}
+#plan li{position:relative;padding:12px 0 14px 56px;border-left:3px solid var(--line);margin-left:20px}
+#plan li:last-child{border-left-color:transparent}
+.dot{position:absolute;left:-22px;top:10px;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--acc);color:#04121f}
+.dot.end{background:var(--ok)}.dot.start{background:#fff}
+#plan h3{margin:0;font-size:19px;line-height:1.2}
+.meta{font-size:15px;color:var(--mute)}
+.charge{margin-top:6px;font-size:17px}
+.charge b{color:var(--acc);font-size:22px;white-space:nowrap}
+.bar{height:12px;border-radius:6px;background:#26313b;margin:8px 0;position:relative;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;border-radius:6px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.acts a{display:inline-flex;align-items:center;min-height:44px;padding:6px 12px;border-radius:10px;background:#222c36;color:var(--ink);text-decoration:none;font-size:16px;border:1px solid var(--line)}
+#dlg{position:fixed;inset:0;background:#000a;display:none;place-items:center;z-index:2000}
+#dlg.on{display:grid}
+#dlg>div{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;width:min(560px,92vw)}
+#dlg p{font-size:16px;color:var(--mute)}
+#dlg a{color:var(--acc)}
+.pin{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:18px;border:3px solid #fff;box-shadow:0 2px 8px #0008}
+.leaflet-popup-content{font-size:15px;line-height:1.4}
+.leaflet-popup-content button{min-height:44px;font-size:15px;margin-top:6px}
+.note{font-size:13px;color:var(--mute);margin-top:22px}
+@media(max-width:820px){#app{grid-template-columns:1fr;grid-template-rows:auto 60vh;height:auto}#map{height:60vh}#side{border-right:0}}
+</style>
+</head>
+<body>
+<div id="app">
+<aside id="side">
+  <h1>Viaje en Model Y <button id="keyBtn" class="small" type="button">Clave OCM</button></h1>
+  <form id="f">
+    <label for="orig">Desde</label>
+    <div class="row"><input id="orig" autocomplete="off" placeholder="Ej: Santiago" required><button type="button" id="here" class="icon" title="Mi ubicación" aria-label="Usar mi ubicación">◎</button></div>
+    <div class="resolved" id="origR"></div>
+    <label for="dest">Hasta</label>
+    <div class="row"><input id="dest" autocomplete="off" placeholder="Ej: La Serena" required><button type="button" id="swap" class="icon" title="Invertir" aria-label="Invertir origen y destino">⇅</button></div>
+    <div class="resolved" id="destR"></div>
+
+    <label for="car">Auto</label>
+    <select id="car"></select>
+
+    <label for="soc">Batería al salir</label>
+    <div class="rangev"><span>0%</span><b id="socV"></b><span>100%</span></div>
+    <input type="range" id="soc" min="10" max="100" step="1">
+
+    <button class="primary" type="submit" id="go">Planificar viaje</button>
+
+    <details>
+      <summary>Ajustes de carga y consumo</summary>
+      <div class="grid2">
+        <div><label for="res">Llegar con mínimo (%)</label><input id="res" type="number" min="3" max="40" inputmode="numeric"></div>
+        <div><label for="max">Cargar hasta (%)</label><input id="max" type="number" min="50" max="100" inputmode="numeric"></div>
+        <div><label for="cons">Consumo (Wh/km)</label><input id="cons" type="number" min="110" max="300" inputmode="numeric"></div>
+        <div><label for="minkw">Cargador mínimo (kW)</label><input id="minkw" type="number" min="3" max="350" inputmode="numeric"></div>
+        <div><label for="det">Desvío máximo (km)</label><input id="det" type="number" min="1" max="30" inputmode="numeric"></div>
+        <div><label for="arr">Llegar a destino con (%)</label><input id="arr" type="number" min="3" max="80" inputmode="numeric"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="tsla"> Incluir Superchargers de Tesla</label>
+      <label class="chk"><input type="checkbox" id="ac"> Permitir cargadores lentos (AC) si no hay otro</label>
+    </details>
+  </form>
+  <div id="msg" role="status"></div>
+  <div id="sum"></div>
+  <ol id="plan"></ol>
+  <p class="note">Tiempos de carga estimados con una curva típica del Model Y; el consumo real cambia con velocidad, frío, viento y cerros. Revisa en la app del operador que el cargador esté funcionando. Datos de cargadores: Open Charge Map. Mapa: © colaboradores de OpenStreetMap. Rutas: OSRM.</p>
+</aside>
+<div id="map"></div>
+</div>
+
+<div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div>
+  <h2 id="dlgT" style="margin-top:0">Clave de Open Charge Map</h2>
+  <p>La base de cargadores necesita una clave gratuita. Créala en <a href="https://openchargemap.org/site/loginprovider/beginlogin" target="_blank" rel="noopener">openchargemap.org</a> → My Profile → My Apps → Register an application, y pégala aquí. Queda guardada solo en este navegador.</p>
+  <input id="keyIn" autocomplete="off" placeholder="Pega tu API key">
+  <div class="row" style="margin-top:14px"><button type="button" id="keyCancel">Cancelar</button><button type="button" id="keySave" class="primary" style="margin:0">Guardar</button></div>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// Usable kWh y potencia DC máxima aproximadas.
+const CARS = [
+  {id:'rwd', name:'Model Y Tracción trasera (RWD)', kwh:58, peak:170, cons:160},
+  {id:'lr',  name:'Model Y Gran Autonomía AWD', kwh:75, peak:250, cons:170},
+  {id:'lrr', name:'Model Y Gran Autonomía RWD', kwh:75, peak:250, cons:160},
+  {id:'perf',name:'Model Y Performance', kwh:75, peak:250, cons:185}
+];
+const CCS2 = 33, T2 = [25, 1036];
+const DEF = {car:'lr', soc:90, res:10, max:80, cons:170, minkw:40, det:5, arr:15, tsla:false, ac:true, orig:'', dest:''};
+
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+let S = Object.assign({}, DEF, store.get('mytrip.settings', {}));
+let apiKey = store.get('mytrip.ocmkey', '');
+let skip = new Set();
+let last = null; // {route, chargers}
+const pts = {}; // resolved points: orig/dest -> {lat, lon, name}
+
+$('car').innerHTML = CARS.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+const fields = ['car','soc','res','max','cons','minkw','det','arr','orig','dest'];
+fields.forEach(k => $(k).value = S[k]);
+$('tsla').checked = S.tsla; $('ac').checked = S.ac;
+const showSoc = () => $('socV').textContent = $('soc').value + '%';
+showSoc(); $('soc').addEventListener('input', showSoc);
+$('car').addEventListener('change', () => { $('cons').value = CARS.find(c => c.id === $('car').value).cons; });
+
+function readSettings(){
+  fields.forEach(k => S[k] = ['car','orig','dest'].includes(k) ? $(k).value.trim() : Number($(k).value));
+  S.tsla = $('tsla').checked; S.ac = $('ac').checked;
+  store.set('mytrip.settings', S);
+}
+
+// ---------- Mapa ----------
+const map = L.map('map', {zoomControl:true}).setView([-33.45, -70.66], 6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const pin = (html, color) => L.divIcon({className:'', html:`<div class="pin" style="background:${color};color:#04121f">${html}</div>`, iconSize:[40,40], iconAnchor:[20,20]});
+
+// ---------- Utilidades ----------
+const R = 6371;
+function hav(a, b){
+  const dLat = (b.lat - a.lat) * Math.PI/180, dLon = (b.lon - a.lon) * Math.PI/180;
+  const x = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(x));
+}
+const fmtMin = m => { m = Math.round(m); return m < 60 ? m + ' min' : Math.floor(m/60) + ' h ' + String(m%60).padStart(2,'0'); };
+const msg = (t, cls='') => { $('msg').className = cls; $('msg').textContent = t; };
+
+async function getJSON(url){
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' en ' + new URL(url).host);
+  return r.json();
+}
+
+async function geocode(q){
+  const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) return {lat:+m[1], lon:+m[2], name:q};
+  const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=es&countrycodes=cl,ar,pe,bo&q=' + encodeURIComponent(q);
+  const j = await getJSON(url);
+  if (!j.length) throw new Error('No encontré "' + q + '". Prueba agregando la ciudad o región.');
+  return {lat:+j[0].lat, lon:+j[0].lon, name:j[0].display_name};
+}
+
+async function route(a, b){
+  const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+  const j = await getJSON(url);
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error('No encontré una ruta en auto entre esos puntos.');
+  const r = j.routes[0];
+  const coords = r.geometry.coordinates.map(([lon, lat]) => ({lat, lon}));
+  // muestreo cada ~2 km con km acumulado
+  const samples = [{...coords[0], km:0}]; let acc = 0, since = 0;
+  for (let i = 1; i < coords.length; i++){
+    const d = hav(coords[i-1], coords[i]); acc += d; since += d;
+    if (since >= 2 || i === coords.length - 1){ samples.push({...coords[i], km:acc}); since = 0; }
+  }
+  return {coords, samples, km:r.distance/1000, min:r.duration/60};
+}
+
+async function chargersAlong(rt){
+  const pad = 0.08, chunk = 100, s = rt.samples, boxes = [];
+  for (let start = 0; start < s.length; ){
+    let end = start; while (end < s.length - 1 && s[end].km - s[start].km < chunk) end++;
+    const seg = s.slice(start, end + 1);
+    const lats = seg.map(p => p.lat), lons = seg.map(p => p.lon);
+    boxes.push([Math.max(...lats)+pad, Math.min(...lons)-pad, Math.min(...lats)-pad, Math.max(...lons)+pad]);
+    if (end === s.length - 1) break; start = end;
+  }
+  const base = 'https://api.openchargemap.io/v3/poi/?output=json&compact=false&verbose=false&maxresults=500&key=' + encodeURIComponent(apiKey);
+  const res = await Promise.all(boxes.map(b => getJSON(`${base}&boundingbox=(${b[0]},${b[1]}),(${b[2]},${b[3]})`)));
+  const seen = new Map();
+  res.flat().forEach(p => seen.set(p.ID, p));
+  const out = [];
+  for (const p of seen.values()){
+    const a = p.AddressInfo || {};
+    if (a.Latitude == null) continue;
+    if (p.StatusType && p.StatusType.IsOperational === false) continue;
+    const op = (p.OperatorInfo && p.OperatorInfo.Title) || '';
+    const isTesla = /tesla/i.test(op) || /supercharg/i.test(a.Title || '');
+    let dc = 0, acKw = 0, plugs = new Set(), n = 0;
+    for (const c of p.Connections || []){
+      if (c.StatusType && c.StatusType.IsOperational === false) continue;
+      const t = c.ConnectionTypeID;
+      if (t === CCS2){ dc = Math.max(dc, c.PowerKW || 50); plugs.add('CCS2'); n += c.Quantity || 1; }
+      else if (T2.includes(t)){ acKw = Math.max(acKw, Math.min(c.PowerKW || 7, 22)); plugs.add('Tipo 2'); n += c.Quantity || 1; }
+      else if (isTesla && t === 27){ dc = Math.max(dc, c.PowerKW || 150); plugs.add('Tesla'); n += c.Quantity || 1; }
+    }
+    if (!dc && !acKw) continue;
+    const here = {lat:a.Latitude, lon:a.Longitude};
+    let best = Infinity, bkm = 0;
+    for (const sp of rt.samples){ const d = hav(here, sp); if (d < best){ best = d; bkm = sp.km; } }
+    out.push({id:p.ID, lat:here.lat, lon:here.lon, name:a.Title || 'Cargador', town:a.Town || '', addr:a.AddressLine1 || '',
+      op, isTesla, kw: dc || acKw, isDC: !!dc, plugs:[...plugs].join(' · '), n, off:best, km:bkm,
+      usage:(p.UsageType && p.UsageType.Title) || ''});
+  }
+  return out.sort((x, y) => x.km - y.km);
+}
+
+// Potencia que acepta el auto según % (curva aproximada)
+function carKw(peak, s){
+  if (s < 50) return peak * (1 - s*0.004);
+  if (s < 80) return peak * (0.8 - (s-50)*0.0167);
+  return peak * Math.max(0.08, 0.3 - (s-80)*0.011);
+}
+function chargeMin(car, from, to, ch){
+  let t = 0; const lim = ch.isDC ? ch.kw * 0.92 : Math.min(ch.kw, 11);
+  for (let s = Math.floor(from); s < Math.ceil(to); s++){
+    const p = Math.min(lim, ch.isDC ? carKw(car.peak, s) : 11);
+    t += (car.kwh/100) / (p * 0.92) * 60;
+  }
+  return t + (ch.isDC ? 3 : 2); // conectar / arranque
+}
+
+function plan(rt, all){
+  const car = CARS.find(c => c.id === S.car) || CARS[1];
+  const kmpp = car.kwh * 10 / S.cons; // km por 1%
+  const cands = all.filter(c => c.off <= S.det && !skip.has(c.id) && (S.tsla || !c.isTesla));
+  let pos = 0, soc = S.soc, stops = [], warn = '';
+  for (let guard = 0; guard < 40; guard++){
+    const reach = pos + (soc - S.res) * kmpp;
+    if (pos + (soc - S.arr) * kmpp >= rt.km) break;
+    const pick = (list) => {
+      const ok = list.filter(c => c.km > pos + 5 && c.km + c.off*1.3 <= reach);
+      if (!ok.length) return null;
+      const win = ok.filter(c => c.km >= pos + 0.55*(reach - pos));
+      const pool = win.length ? win : ok;
+      return pool.reduce((b, c) => (c.kw > b.kw * 1.15 || (c.kw >= b.kw / 1.15 && c.km > b.km)) ? c : b);
+    };
+    let c = pick(cands.filter(c => c.kw >= S.minkw && c.isDC)) || pick(cands.filter(c => c.isDC));
+    if (!c && S.ac) c = pick(cands);
+    if (!c){ warn = `No encontré cargadores alcanzables después del km ${Math.round(pos)}. Prueba salir con más batería, subir el desvío máximo o bajar el mínimo de llegada.`; break; }
+    const arrive = soc - (c.km - pos + c.off*1.3) / kmpp;
+    const needEnd = S.arr + (rt.km - c.km + c.off*1.3) / kmpp;
+    const finish = needEnd <= S.max;
+    const tg = Math.max(arrive, finish ? Math.min(needEnd + 3, S.max) : S.max);
+    if (tg - arrive >= 1) stops.push({c, arrive, target: tg, min: chargeMin(car, arrive, tg, c)});
+    soc = tg - c.off*1.3 / kmpp; pos = c.km;
+  }
+  const endSoc = soc - (rt.km - pos) / kmpp;
+  return {car, stops, endSoc, warn, kmpp, cands};
+}
+
+function socColor(s){ return s < 15 ? 'var(--bad)' : s < 30 ? 'var(--warn)' : 'var(--ok)'; }
+function bar(a, b){
+  const lo = Math.max(0, Math.min(a, b)), hi = Math.min(100, Math.max(a, b));
+  return `<div class="bar"><i style="left:0;width:${lo}%;background:${socColor(lo)}"></i><i style="left:${lo}%;width:${hi-lo}%;background:var(--acc);opacity:.85"></i></div>`;
+}
+const gmaps = c => `https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}`;
+
+function render(){
+  const {rt, all, a, b} = last;
+  const P = plan(rt, all);
+  layer.clearLayers();
+  const line = L.polyline(rt.coords.map(p => [p.lat, p.lon]), {color:'#3ea6ff', weight:6, opacity:.9}).addTo(layer);
+  const used = new Set(P.stops.map(s => s.c.id));
+  P.cands.forEach(c => {
+    if (used.has(c.id)) return;
+    L.circleMarker([c.lat, c.lon], {radius: c.isDC ? 7 : 5, color:'#0f1419', weight:2, fillColor: c.isDC ? '#93a1ad' : '#5a6772', fillOpacity:1})
+      .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.op)}<br>${Math.round(c.kw)} kW · ${esc(c.plugs)}<br>km ${Math.round(c.km)} · a ${c.off.toFixed(1)} km de la ruta`).addTo(layer);
+  });
+  L.marker([a.lat, a.lon], {icon:pin('A', '#fff')}).addTo(layer);
+  L.marker([b.lat, b.lon], {icon:pin('B', '#4cc38a')}).addTo(layer);
+  P.stops.forEach((s, i) => L.marker([s.c.lat, s.c.lon], {icon:pin(i+1, '#3ea6ff'), zIndexOffset:500})
+    .bindPopup(`<b>${esc(s.c.name)}</b><br>${Math.round(s.c.kw)} kW · cargar ${Math.round(s.arrive)}→${Math.round(s.target)}% (${fmtMin(s.min)})`).addTo(layer));
+  map.fitBounds(line.getBounds(), {padding:[30, 30]});
+
+  const chargeT = P.stops.reduce((t, s) => t + s.min, 0);
+  $('sum').innerHTML = [
+    ['Distancia', Math.round(rt.km) + ' km'], ['Paradas', P.stops.length],
+    ['Manejo', fmtMin(rt.min)], ['Carga', fmtMin(chargeT)],
+    ['Total', fmtMin(rt.min + chargeT)], ['Llegas con', Math.round(P.endSoc) + '%']
+  ].map(([k, v]) => `<div class="kpi"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+
+  let soc = S.soc, html = `<li><div class="dot start">A</div><h3>${esc(a.name.split(',').slice(0,2).join(','))}</h3><div class="meta">Sales con ${S.soc}%</div>${bar(S.soc, S.soc)}</li>`;
+  P.stops.forEach((s, i) => {
+    const c = s.c;
+    html += `<li><div class="dot">${i+1}</div><h3>${esc(c.name)}</h3>
+      <div class="meta">${esc([c.op, c.town].filter(Boolean).join(' · '))}</div>
+      <div class="meta">km ${Math.round(c.km)} · ${Math.round(c.kw)} kW ${esc(c.plugs)}${c.n ? ' · ' + c.n + ' conectores' : ''} · ${c.off < 0.5 ? 'junto a la ruta' : c.off.toFixed(1) + ' km de desvío'}</div>
+      <div class="charge">Llegas con ${Math.round(s.arrive)}%, carga hasta ${Math.round(s.target)}%: <b>${fmtMin(s.min)}</b></div>
+      ${bar(s.arrive, s.target)}
+      ${c.isDC ? '' : '<div class="meta warnt">Cargador lento (AC): considera una parada larga.</div>'}
+      <div class="acts"><a href="${gmaps(c)}" target="_blank" rel="noopener">Navegar</a>
+      <a href="https://openchargemap.org/site/poi/details/${c.id}" target="_blank" rel="noopener">Ficha</a>
+      <button type="button" class="small" data-skip="${c.id}">No usar este</button></div></li>`;
+  });
+  html += `<li><div class="dot end">B</div><h3>${esc(b.name.split(',').slice(0,2).join(','))}</h3><div class="meta">Llegas con ${Math.round(P.endSoc)}%</div>${bar(P.endSoc, P.endSoc)}</li>`;
+  $('plan').innerHTML = html;
+  const near = P.cands.length;
+  if (P.warn) msg(P.warn, 'err');
+  else msg(`${near} cargadores compatibles cerca de la ruta${skip.size ? ` (${skip.size} descartados)` : ''}. Consumo usado: ${S.cons} Wh/km ≈ ${Math.round(P.kmpp*100)} km por carga completa.`);
+}
+
+$('plan').addEventListener('click', e => {
+  const id = e.target.closest('[data-skip]')?.dataset.skip;
+  if (id){ skip.add(+id); render(); }
+});
+
+async function go(){
+  readSettings();
+  if (!apiKey){ openKey(); return; }
+  skip = new Set();
+  $('go').disabled = true; $('sum').innerHTML = ''; $('plan').innerHTML = '';
+  try {
+    msg('Buscando direcciones…');
+    const a = pts.orig && pts.orig.q === S.orig ? pts.orig : {...await geocode(S.orig), q:S.orig};
+    await new Promise(r => setTimeout(r, 1100)); // límite de 1 consulta/s de Nominatim
+    const b = pts.dest && pts.dest.q === S.dest ? pts.dest : {...await geocode(S.dest), q:S.dest};
+    pts.orig = a; pts.dest = b;
+    $('origR').textContent = a.name; $('destR').textContent = b.name;
+    msg('Calculando ruta…');
+    const rt = await route(a, b);
+    msg('Buscando cargadores en la ruta…');
+    const all = await chargersAlong(rt);
+    last = {rt, all, a, b};
+    render();
+  } catch (e) {
+    msg(/401|403/.test(e.message) && /openchargemap/.test(e.message) ? 'Open Charge Map rechazó la clave. Revísala en "Clave OCM".' : 'Error: ' + e.message, 'err');
+  } finally { $('go').disabled = false; }
+}
+$('f').addEventListener('submit', e => { e.preventDefault(); go(); });
+['res','max','cons','minkw','det','arr','soc','car','tsla','ac'].forEach(k => $(k).addEventListener('change', () => { if (last){ readSettings(); render(); } }));
+
+$('swap').addEventListener('click', () => {
+  [$('orig').value, $('dest').value] = [$('dest').value, $('orig').value];
+  [pts.orig, pts.dest] = [pts.dest, pts.orig];
+  [$('origR').textContent, $('destR').textContent] = [$('destR').textContent, $('origR').textContent];
+});
+$('here').addEventListener('click', () => {
+  if (!navigator.geolocation){ msg('Este navegador no entrega ubicación.', 'err'); return; }
+  msg('Obteniendo ubicación…');
+  navigator.geolocation.getCurrentPosition(p => {
+    const q = p.coords.latitude.toFixed(5) + ',' + p.coords.longitude.toFixed(5);
+    $('orig').value = q; pts.orig = {lat:p.coords.latitude, lon:p.coords.longitude, name:'Mi ubicación', q};
+    $('origR').textContent = 'Mi ubicación'; msg('');
+  }, () => msg('No se pudo obtener la ubicación. Escribe la ciudad.', 'err'), {enableHighAccuracy:true, timeout:10000});
+});
+
+function openKey(){ $('keyIn').value = apiKey; $('dlg').classList.add('on'); $('keyIn').focus(); }
+$('keyBtn').addEventListener('click', openKey);
+$('keyCancel').addEventListener('click', () => $('dlg').classList.remove('on'));
+$('keySave').addEventListener('click', () => {
+  apiKey = $('keyIn').value.trim(); store.set('mytrip.ocmkey', apiKey);
+  $('dlg').classList.remove('on');
+  if (apiKey && $('orig').value && $('dest').value) go();
+});
+if (!apiKey) msg('Primero toca "Clave OCM" y pega tu clave gratuita de Open Charge Map.', 'warnt');
+}
+</script>
+</body>
+</html>
