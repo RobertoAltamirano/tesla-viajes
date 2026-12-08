@@ -55,6 +55,12 @@ ol#plan{list-style:none;padding:0;margin:18px 0 0}
 #dlg>div{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;width:min(560px,92vw)}
 #dlg p{font-size:16px;color:var(--mute)}
 #dlg a{color:var(--acc)}
+.logo{width:36px;height:36px;border-radius:50%;background:#fff;display:grid;place-items:center;overflow:hidden;border:3px solid #93a1ad;box-shadow:0 2px 6px #0009;font:800 12px/1 system-ui,sans-serif;color:#04121f}
+.logo.ac{border-color:#5a6772;width:30px;height:30px}
+.logo img{width:72%;height:72%;object-fit:contain}
+.stopmk{position:relative;width:48px;height:48px}.stopmk .logo{width:48px;height:48px;border-color:#3ea6ff;border-width:4px}
+.stopmk b{position:absolute;right:-6px;top:-6px;width:24px;height:24px;border-radius:50%;background:#3ea6ff;color:#04121f;font-size:14px;display:grid;place-items:center;border:2px solid #fff}
+#plan h3 .logo{display:inline-grid;vertical-align:middle;width:30px;height:30px;border-width:2px;margin-right:8px}
 .pin{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:18px;border:3px solid #fff;box-shadow:0 2px 8px #0008}
 .leaflet-popup-content{font-size:15px;line-height:1.4}
 .leaflet-popup-content button{min-height:44px;font-size:15px;margin-top:6px}
@@ -217,6 +223,7 @@ async function chargersAlong(rt){
     if (a.Latitude == null) continue;
     if (p.StatusType && p.StatusType.IsOperational === false) continue;
     const op = (p.OperatorInfo && p.OperatorInfo.Title) || '';
+    const web = (p.OperatorInfo && p.OperatorInfo.WebsiteURL) || '';
     const isTesla = /tesla/i.test(op) || /supercharg/i.test(a.Title || '');
     let dc = 0, acKw = 0, plugs = new Set(), n = 0;
     for (const c of p.Connections || []){
@@ -231,7 +238,7 @@ async function chargersAlong(rt){
     let best = Infinity, bkm = 0;
     for (const sp of rt.samples){ const d = hav(here, sp); if (d < best){ best = d; bkm = sp.km; } }
     out.push({id:p.ID, lat:here.lat, lon:here.lon, name:a.Title || 'Cargador', town:a.Town || '', addr:a.AddressLine1 || '',
-      op, isTesla, kw: dc || acKw, isDC: !!dc, plugs:[...plugs].join(' · '), n, off:best, km:bkm,
+      op, web, isTesla, kw: dc || acKw, isDC: !!dc, plugs:[...plugs].join(' · '), n, off:best, km:bkm,
       usage:(p.UsageType && p.UsageType.Title) || ''});
   }
   return out.sort((x, y) => x.km - y.km);
@@ -286,6 +293,23 @@ function bar(a, b){
   const lo = Math.max(0, Math.min(a, b)), hi = Math.min(100, Math.max(a, b));
   return `<div class="bar"><i style="left:0;width:${lo}%;background:${socColor(lo)}"></i><i style="left:${lo}%;width:${hi-lo}%;background:var(--acc);opacity:.85"></i></div>`;
 }
+// Logo del operador: favicon de su sitio web (Open Charge Map trae la URL); si no hay, iniciales.
+const KNOWN = [[/copec|voltex/i,'copec.cl'],[/enel/i,'enelx.com'],[/engie/i,'engie.cl'],[/shell/i,'shell.cl'],[/tesla/i,'tesla.com'],
+  [/aramco/i,'aramco.cl'],[/petrobras/i,'petrobras.cl'],[/mall ?plaza/i,'mallplaza.com'],[/cencosud|jumbo/i,'cencosud.com'],[/ionity/i,'ionity.eu'],[/abb/i,'abb.com'],[/evergo/i,'evergo.com']];
+function domainOf(c){
+  for (const [re, d] of KNOWN) if (re.test(c.op) || re.test(c.name)) return d;
+  try { if (c.web) return new URL(/^https?:/i.test(c.web) ? c.web : 'https://' + c.web).hostname.replace(/^www\./, ''); } catch(e){}
+  return '';
+}
+function initials(c){
+  const w = (c.op && !/unknown|desconocido|\(business owner/i.test(c.op) ? c.op : '').split(/[\s\-/]+/).filter(x => /^[a-z0-9]/i.test(x));
+  return w.length ? (w[0][0] + (w[1] ? w[1][0] : '')).toUpperCase() : '⚡';
+}
+function logoHtml(c, cls=''){
+  const d = domainOf(c), ini = esc(initials(c));
+  const img = d ? `<img alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(d)}" onload="if(this.naturalWidth<=16)this.parentNode.textContent='${ini}'" onerror="this.parentNode.textContent='${ini}'">` : ini;
+  return `<div class="logo ${cls}" title="${esc(c.op)}">${img}</div>`;
+}
 const gmaps = c => `https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}`;
 
 function render(){
@@ -296,12 +320,12 @@ function render(){
   const used = new Set(P.stops.map(s => s.c.id));
   P.cands.forEach(c => {
     if (used.has(c.id)) return;
-    L.circleMarker([c.lat, c.lon], {radius: c.isDC ? 7 : 5, color:'#0f1419', weight:2, fillColor: c.isDC ? '#93a1ad' : '#5a6772', fillOpacity:1})
+    L.marker([c.lat, c.lon], {icon:L.divIcon({className:'', html:logoHtml(c, c.isDC ? '' : 'ac'), iconSize:c.isDC?[36,36]:[30,30], iconAnchor:c.isDC?[18,18]:[15,15]})})
       .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.op)}<br>${Math.round(c.kw)} kW · ${esc(c.plugs)}<br>km ${Math.round(c.km)} · a ${c.off.toFixed(1)} km de la ruta`).addTo(layer);
   });
   L.marker([a.lat, a.lon], {icon:pin('A', '#fff')}).addTo(layer);
   L.marker([b.lat, b.lon], {icon:pin('B', '#4cc38a')}).addTo(layer);
-  P.stops.forEach((s, i) => L.marker([s.c.lat, s.c.lon], {icon:pin(i+1, '#3ea6ff'), zIndexOffset:500})
+  P.stops.forEach((s, i) => L.marker([s.c.lat, s.c.lon], {icon:L.divIcon({className:'', html:`<div class="stopmk">${logoHtml(s.c)}<b>${i+1}</b></div>`, iconSize:[48,48], iconAnchor:[24,24]}), zIndexOffset:500})
     .bindPopup(`<b>${esc(s.c.name)}</b><br>${Math.round(s.c.kw)} kW · cargar ${Math.round(s.arrive)}→${Math.round(s.target)}% (${fmtMin(s.min)})`).addTo(layer));
   map.fitBounds(line.getBounds(), {padding:[30, 30]});
 
@@ -315,7 +339,7 @@ function render(){
   let soc = S.soc, html = `<li><div class="dot start">A</div><h3>${esc(a.name.split(',').slice(0,2).join(','))}</h3><div class="meta">Sales con ${S.soc}%</div>${bar(S.soc, S.soc)}</li>`;
   P.stops.forEach((s, i) => {
     const c = s.c;
-    html += `<li><div class="dot">${i+1}</div><h3>${esc(c.name)}</h3>
+    html += `<li><div class="dot">${i+1}</div><h3>${logoHtml(c)}${esc(c.name)}</h3>
       <div class="meta">${esc([c.op, c.town].filter(Boolean).join(' · '))}</div>
       <div class="meta">km ${Math.round(c.km)} · ${Math.round(c.kw)} kW ${esc(c.plugs)}${c.n ? ' · ' + c.n + ' conectores' : ''} · ${c.off < 0.5 ? 'junto a la ruta' : c.off.toFixed(1) + ' km de desvío'}</div>
       <div class="charge">Llegas con ${Math.round(s.arrive)}%, carga hasta ${Math.round(s.target)}%: <b>${fmtMin(s.min)}</b></div>
