@@ -129,6 +129,11 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
 #dlg h2{margin:0 0 8px;font-size:20px;font-weight:600}
 #dlg p{font-size:15px;color:var(--mute);margin:0 0 16px}
 #dlg a{color:var(--blue)}
+.klbl{display:block;font-size:13px;color:var(--mute);margin:14px 0 6px}
+#trafBtn{position:fixed;top:16px;right:16px;z-index:1000;min-height:48px;padding:0 18px;border:0;border-radius:12px;background:var(--card);color:var(--ink);font:inherit;font-size:16px;box-shadow:var(--shadow);cursor:pointer;display:none;align-items:center;gap:8px}
+#trafBtn.has{display:inline-flex}
+#trafBtn i{width:10px;height:10px;border-radius:50%;background:var(--soft)}
+#trafBtn.on i{background:#e5484d;box-shadow:12px 0 0 #e8a317,24px 0 0 #2fb35c;margin-right:24px}
 #dlg .row{display:flex;gap:10px;margin-top:14px}
 #dlg .row>*{flex:1;margin:0}
 .btn2{min-height:52px;border:0;border-radius:12px;background:var(--fill);color:var(--ink);font:inherit;font-size:17px;cursor:pointer}
@@ -140,6 +145,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
 </head>
 <body>
 <div id="map"></div>
+<button type="button" id="trafBtn"><i></i>Tráfico</button>
 
 <section id="card" aria-label="Planificador">
 <div id="scroll">
@@ -147,7 +153,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
     <h1>Viaje</h1>
     <div class="btns">
       <button type="button" class="ghost" id="modeBtn">Noche</button>
-      <button type="button" class="ghost" id="keyBtn">Clave</button>
+      <button type="button" class="ghost" id="keyBtn">Claves</button>
     </div>
   </div>
 
@@ -195,14 +201,17 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
   <div id="msg" role="status"></div>
   <div id="sum"></div>
   <ol id="plan"></ol>
-  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: Open Charge Map · Mapa: © OpenStreetMap · Rutas: OSRM.</p>
+  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: Open Charge Map · Mapa: © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
 </div>
 </section>
 
 <div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div>
-  <h2 id="dlgT">Clave de Open Charge Map</h2>
-  <p>Los cargadores vienen de Open Charge Map, que pide una clave gratuita. Créala en <a href="https://openchargemap.org/site/loginprovider/beginlogin" target="_blank" rel="noopener">openchargemap.org</a> (My Profile → My Apps) y pégala aquí. Se guarda solo en este navegador.</p>
-  <input class="num" id="keyIn" placeholder="API key">
+  <h2 id="dlgT">Claves</h2>
+  <p>Se guardan solo en este navegador.</p>
+  <label class="klbl" for="keyIn">Open Charge Map (cargadores, obligatoria) · <a href="https://openchargemap.org/site/loginprovider/beginlogin" target="_blank" rel="noopener">crear clave</a></label>
+  <input class="num" id="keyIn" placeholder="API key de Open Charge Map">
+  <label class="klbl" for="ttIn">TomTom (tráfico, opcional) · <a href="https://developer.tomtom.com/user/register" target="_blank" rel="noopener">crear clave</a></label>
+  <input class="num" id="ttIn" placeholder="API key de TomTom">
   <div class="row"><button type="button" class="btn2" id="keyCancel">Cancelar</button><button type="button" class="go" id="keySave">Guardar</button></div>
 </div></div>
 
@@ -265,6 +274,7 @@ const store = {
 };
 let S = Object.assign({}, DEF, store.get('mytrip.settings', {}));
 let apiKey = store.get('mytrip.ocmkey', '');
+let ttKey = store.get('mytrip.ttkey', '');
 let skip = new Set(), last = null;
 const pts = {};
 
@@ -310,12 +320,28 @@ function car(){
 // ---------- mapa ----------
 const map = L.map('map', {zoomControl:false, attributionControl:true}).setView([-33.45, -70.66], 6);
 L.control.zoom({position:'bottomright'}).addTo(map);
+// capa de tráfico TomTom en su propio panel, para que el filtro del mapa no cambie sus colores
+map.createPane('traffic').style.zIndex = 350;
+let trafLayer = null, trafOn = store.get('mytrip.traffic', true);
+function setTraffic(){
+  if (trafLayer){ map.removeLayer(trafLayer); trafLayer = null; }
+  $('trafBtn').classList.toggle('has', !!ttKey);
+  $('trafBtn').classList.toggle('on', !!ttKey && trafOn);
+  if (!ttKey || !trafOn) return;
+  const k = encodeURIComponent(ttKey);
+  trafLayer = L.layerGroup([
+    L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/${S.mode === 'night' ? 'relative0-dark' : 'relative0'}/{z}/{x}/{y}.png?tileSize=256&key=${k}`, {pane:'traffic', maxZoom:19, opacity:.85}),
+    L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/incidents/s3/{z}/{x}/{y}.png?tileSize=256&key=${k}`, {pane:'traffic', maxZoom:19, attribution:'Tráfico © TomTom'})
+  ]).addTo(map);
+}
+$('trafBtn').addEventListener('click', () => { trafOn = !trafOn; store.set('mytrip.traffic', trafOn); setTraffic(); });
 let tiles;
 function setMode(m){
   S.mode = m; document.documentElement.dataset.mode = m;
   $('modeBtn').textContent = m === 'night' ? 'Día' : 'Noche';
   if (!tiles) tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
   if (routeLine) routeLine.setStyle(lineStyle());
+  if (typeof $ === 'function' && trafLayer !== undefined) setTraffic();
 }
 let routeLine = null;
 const lineStyle = () => ({color: S.mode === 'night' ? '#5b86ff' : '#3e6ae1', weight:6, opacity:.95});
@@ -348,16 +374,29 @@ async function geocode(q){
   return {lat:+j[0].lat, lon:+j[0].lon, name:j[0].display_name};
 }
 async function route(a, b){
-  const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`);
-  if (j.code !== 'Ok' || !j.routes.length) throw new Error('No encontré una ruta en auto entre esos puntos.');
-  const r = j.routes[0];
-  const coords = r.geometry.coordinates.map(([lon, lat]) => ({lat, lon}));
+  let coords, km, min, delay = null;
+  if (ttKey){
+    try {
+      // TomTom: ruta más rápida considerando el tráfico de ahora
+      const j = await getJSON(`https://api.tomtom.com/routing/1/calculateRoute/${a.lat},${a.lon}:${b.lat},${b.lon}/json?traffic=true&routeType=fastest&travelMode=car&departAt=now&key=${encodeURIComponent(ttKey)}`);
+      const r = j.routes[0];
+      coords = r.legs.flatMap(l => l.points).map(p => ({lat:p.latitude, lon:p.longitude}));
+      km = r.summary.lengthInMeters/1000; min = r.summary.travelTimeInSeconds/60; delay = (r.summary.trafficDelayInSeconds || 0)/60;
+    } catch(e){ console.warn('TomTom falló, uso OSRM', e); }
+  }
+  if (!coords){
+    const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`);
+    if (j.code !== 'Ok' || !j.routes.length) throw new Error('No encontré una ruta en auto entre esos puntos.');
+    const r = j.routes[0];
+    coords = r.geometry.coordinates.map(([lon, lat]) => ({lat, lon}));
+    km = r.distance/1000; min = r.duration/60;
+  }
   const samples = [{...coords[0], km:0}]; let acc = 0, since = 0;
   for (let i = 1; i < coords.length; i++){
     const d = hav(coords[i-1], coords[i]); acc += d; since += d;
     if (since >= 2 || i === coords.length - 1){ samples.push({...coords[i], km:acc}); since = 0; }
   }
-  return {coords, samples, km:r.distance/1000, min:r.duration/60};
+  return {coords, samples, km, min, delay};
 }
 
 async function chargersAlong(rt){
@@ -527,7 +566,7 @@ function render(fit){
   $('sum').innerHTML = [[fmtMin(rt.min + chargeT), 'tiempo total'], [Math.round(rt.km) + ' km', P.stops.length === 1 ? '1 parada' : P.stops.length + ' paradas'], [Math.round(P.endSoc) + '%', 'al llegar']]
     .map(([v, k]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
 
-  let html = `<li><div class="ic">A</div><h3>${esc(short(a.name))}</h3><div class="right"><b>${S.soc}%</b><span>al salir</span></div><div class="sub">${fmtMin(rt.min)} manejando · ${fmtMin(chargeT)} cargando</div></li>`;
+  let html = `<li><div class="ic">A</div><h3>${esc(short(a.name))}</h3><div class="right"><b>${S.soc}%</b><span>al salir</span></div><div class="sub">${fmtMin(rt.min)} manejando${rt.delay == null ? '' : rt.delay >= 1 ? ' (' + fmtMin(rt.delay) + ' por tráfico)' : ' (sin demoras por tráfico)'} · ${fmtMin(chargeT)} cargando</div></li>`;
   P.stops.forEach((s, i) => {
     const c = s.c;
     html += `<li><div class="ic tile">${tileSvg(c)}<span class="n">${i+1}</span></div>
@@ -569,7 +608,7 @@ async function go(){
     last = {rt, all, a, b};
     render(true);
   } catch (e) {
-    msg(/HTTP (401|403)/.test(e.message) && /openchargemap/.test(e.message) ? 'Open Charge Map rechazó la clave. Revísala en "Clave".' : 'Error: ' + e.message, 'err');
+    msg(/HTTP (401|403)/.test(e.message) && /openchargemap/.test(e.message) ? 'Open Charge Map rechazó la clave. Revísala en "Claves".' : 'Error: ' + e.message, 'err');
   } finally { $('go').disabled = false; }
 }
 function changed(){ if (last){ readSettings(); render(false); } }
@@ -590,15 +629,17 @@ $('here').addEventListener('click', () => {
   }, () => msg('No se pudo obtener la ubicación. Escribe la ciudad.', 'err'), {enableHighAccuracy:true, timeout:10000});
 });
 
-function openKey(){ $('keyIn').value = apiKey; $('dlg').classList.add('on'); $('keyIn').focus(); }
+function openKey(){ $('keyIn').value = apiKey; $('ttIn').value = ttKey; $('dlg').classList.add('on'); $('keyIn').focus(); }
 $('keyBtn').addEventListener('click', openKey);
 $('keyCancel').addEventListener('click', () => $('dlg').classList.remove('on'));
 $('keySave').addEventListener('click', () => {
   apiKey = $('keyIn').value.trim(); store.set('mytrip.ocmkey', apiKey);
+  ttKey = $('ttIn').value.trim(); store.set('mytrip.ttkey', ttKey); setTraffic();
   $('dlg').classList.remove('on');
   if (apiKey && $('orig').value && $('dest').value) go();
 });
-if (!apiKey) msg('Toca "Clave" y pega tu clave gratuita de Open Charge Map.', 'warn');
+setTraffic();
+if (!apiKey) msg('Toca "Claves" y pega tu clave gratuita de Open Charge Map.', 'warn');
 }
 </script>
 </body>
