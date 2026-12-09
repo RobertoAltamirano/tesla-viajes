@@ -201,14 +201,14 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
   <div id="msg" role="status"></div>
   <div id="sum"></div>
   <ol id="plan"></ol>
-  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: Open Charge Map · Mapa: © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
+  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: OpenStreetMap y Open Charge Map · Mapa: © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
 </div>
 </section>
 
 <div id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT"><div>
   <h2 id="dlgT">Claves</h2>
   <p>Se guardan solo en este navegador.</p>
-  <label class="klbl" for="keyIn">Open Charge Map (cargadores, obligatoria) · <a href="https://openchargemap.org/site/loginprovider/beginlogin" target="_blank" rel="noopener">crear clave</a></label>
+  <label class="klbl" for="keyIn">Open Charge Map (más cargadores, opcional) · <a href="https://openchargemap.org/site/loginprovider/beginlogin" target="_blank" rel="noopener">crear clave</a></label>
   <input class="num" id="keyIn" placeholder="API key de Open Charge Map">
   <label class="klbl" for="ttIn">TomTom (tráfico, opcional) · <a href="https://developer.tomtom.com/user/register" target="_blank" rel="noopener">crear clave</a></label>
   <input class="num" id="ttIn" placeholder="API key de TomTom">
@@ -399,26 +399,28 @@ async function route(a, b){
   return {coords, samples, km, min, delay};
 }
 
-async function chargersAlong(rt){
+// Cargadores de dos fuentes: OpenStreetMap (sin clave) y Open Charge Map (si hay clave). Se unen y se quitan duplicados.
+function routeBoxes(rt){
   const pad = 0.08, chunk = 100, s = rt.samples, boxes = [];
   for (let start = 0; start < s.length; ){
     let end = start; while (end < s.length - 1 && s[end].km - s[start].km < chunk) end++;
     const seg = s.slice(start, end + 1);
     const lats = seg.map(p => p.lat), lons = seg.map(p => p.lon);
-    boxes.push([Math.max(...lats)+pad, Math.min(...lons)-pad, Math.min(...lats)-pad, Math.max(...lons)+pad]);
+    boxes.push([Math.max(...lats)+pad, Math.min(...lons)-pad, Math.min(...lats)-pad, Math.max(...lons)+pad]); // N, W, S, E
     if (end === s.length - 1) break; start = end;
   }
+  return boxes;
+}
+async function fromOCM(boxes){
   const base = 'https://api.openchargemap.io/v3/poi/?output=json&compact=false&verbose=false&maxresults=500&key=' + encodeURIComponent(apiKey);
   const res = await Promise.all(boxes.map(b => getJSON(`${base}&boundingbox=(${b[0]},${b[1]}),(${b[2]},${b[3]})`)));
-  const seen = new Map();
-  res.flat().forEach(p => seen.set(p.ID, p));
+  const seen = new Map(); res.flat().forEach(p => seen.set(p.ID, p));
   const out = [];
   for (const p of seen.values()){
     const a = p.AddressInfo || {};
     if (a.Latitude == null) continue;
     if (p.StatusType && p.StatusType.IsOperational === false) continue;
     const op = (p.OperatorInfo && p.OperatorInfo.Title) || '';
-    const web = (p.OperatorInfo && p.OperatorInfo.WebsiteURL) || '';
     const isTesla = /tesla/i.test(op) || /supercharg/i.test(a.Title || '');
     let dc = 0, acKw = 0, plugs = new Set(), n = 0;
     for (const c of p.Connections || []){
@@ -429,13 +431,49 @@ async function chargersAlong(rt){
       else if (isTesla && t === 27){ dc = Math.max(dc, c.PowerKW || 150); plugs.add('Tesla'); n += c.Quantity || 1; }
     }
     if (!dc && !acKw) continue;
-    const here = {lat:a.Latitude, lon:a.Longitude};
-    let best = Infinity, bkm = 0;
-    for (const sp of rt.samples){ const d = hav(here, sp); if (d < best){ best = d; bkm = sp.km; } }
-    out.push({id:p.ID, lat:here.lat, lon:here.lon, name:a.Title || 'Cargador', town:a.Town || '',
-      op, web, isTesla, kw: dc || acKw, isDC: !!dc, plugs:[...plugs].join(' · '), n, off:best, km:bkm});
+    out.push({id:'ocm' + p.ID, lat:a.Latitude, lon:a.Longitude, name:a.Title || 'Cargador', town:a.Town || '', op, isTesla,
+      kw: dc || acKw, isDC: !!dc, plugs:[...plugs].join(' · '), n, link:'https://openchargemap.org/site/poi/details/' + p.ID});
   }
-  return out.sort((x, y) => x.km - y.km);
+  return out;
+}
+const kwOf = v => { const m = String(v || '').replace(',', '.').match(/[\d.]+/); if (!m) return 0; const x = parseFloat(m[0]); return /kw/i.test(v) ? x : x > 1000 ? x / 1000 : x; };
+async function fromOSM(boxes){
+  const q = '[out:json][timeout:60];(' + boxes.map(b => `nwr["amenity"="charging_station"](${b[2]},${b[1]},${b[0]},${b[3]});`).join('') + ');out center tags;';
+  const r = await fetch('https://overpass-api.de/api/interpreter', {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' en overpass-api.de');
+  const j = await r.json(), out = [];
+  for (const e of j.elements || []){
+    const t = e.tags || {}, lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
+    if (lat == null || /^(no|private)$/.test(t.access || '') || t['disused:amenity']) continue;
+    const op = t.operator || t.brand || t.network || '';
+    const isTesla = /tesla/i.test(op + ' ' + (t.name || ''));
+    const ccs = t['socket:type2_combo'], t2 = t['socket:type2'] || t['socket:type2_cable'];
+    const tes = isTesla && (t['socket:tesla_supercharger'] || t['socket:nacs']);
+    let dc = 0, acKw = 0, plugs = [], n = 0;
+    if (ccs && ccs !== 'no'){ dc = kwOf(t['socket:type2_combo:output']) || kwOf(t['charging_station:output']) || 50; plugs.push('CCS2'); n += parseInt(ccs) || 1; }
+    if (tes && tes !== 'no'){ dc = Math.max(dc, kwOf(t['socket:tesla_supercharger:output']) || 150); plugs.push('Tesla'); n += parseInt(tes) || 1; }
+    if (t2 && t2 !== 'no'){ acKw = Math.min(kwOf(t['socket:type2:output'] || t['socket:type2_cable:output']) || 7, 22); plugs.push('Tipo 2'); n += parseInt(t2) || 1; }
+    if (!dc && !acKw) continue; // sin datos de enchufe compatibles
+    out.push({id:'osm' + e.type[0] + e.id, lat, lon, name:t.name || (op ? op + ' ' : '') + 'Electrolinera', town:t['addr:city'] || '', op, isTesla,
+      kw: dc || acKw, isDC: !!dc, plugs:plugs.join(' · '), n, link:`https://www.openstreetmap.org/${e.type}/${e.id}`});
+  }
+  return out;
+}
+async function chargersAlong(rt){
+  const boxes = routeBoxes(rt);
+  const jobs = [fromOSM(boxes).catch(e => { console.warn(e); return null; })];
+  if (apiKey) jobs.push(fromOCM(boxes));
+  const [osm, ocm = []] = await Promise.all(jobs);
+  if (!osm && !apiKey) throw new Error('No pude consultar los cargadores de OpenStreetMap. Intenta de nuevo en un minuto.');
+  // OCM primero (mejores datos de potencia); un punto de OSM a menos de 120 m de uno de OCM se considera el mismo
+  const all = [...ocm];
+  for (const c of osm || []) if (!ocm.some(o => hav(o, c) < 0.12)) all.push(c);
+  for (const c of all){
+    let best = Infinity, bkm = 0;
+    for (const sp of rt.samples){ const d = hav(c, sp); if (d < best){ best = d; bkm = sp.km; } }
+    c.off = best; c.km = bkm;
+  }
+  return all.sort((x, y) => x.km - y.km);
 }
 
 // ---------- energía y carga ----------
@@ -576,7 +614,7 @@ function render(fit){
       <div class="sub">km ${Math.round(c.km)} · ${Math.round(c.kw)} kW ${esc(c.plugs)}${c.off >= 0.5 ? ' · ' + c.off.toFixed(1) + ' km de desvío' : ''}</div>
       <div class="socline"><span>${Math.round(s.arrive)}%</span>${socBar(s.arrive, s.target)}<span>${Math.round(s.target)}%</span></div>
       ${c.isDC ? '' : '<div class="slow">Cargador lento (AC): parada larga.</div>'}
-      <div class="acts"><a href="${gmaps(c)}" target="_blank" rel="noopener">Navegar</a><a href="https://openchargemap.org/site/poi/details/${c.id}" target="_blank" rel="noopener">Detalles</a><button type="button" data-skip="${c.id}">Evitar</button></div></li>`;
+      <div class="acts"><a href="${gmaps(c)}" target="_blank" rel="noopener">Navegar</a><a href="${esc(c.link)}" target="_blank" rel="noopener">Detalles</a><button type="button" data-skip="${c.id}">Evitar</button></div></li>`;
   });
   html += `<li><div class="ic end">B</div><h3>${esc(short(b.name))}</h3><div class="right"><b>${Math.round(P.endSoc)}%</b><span>al llegar</span></div><div class="sub">${Math.round(rt.km)} km en total</div></li>`;
   $('plan').innerHTML = html;
@@ -586,12 +624,11 @@ function render(fit){
 
 $('plan').addEventListener('click', e => {
   const id = e.target.closest('[data-skip]')?.dataset.skip;
-  if (id){ skip.add(+id); render(false); }
+  if (id){ skip.add(id); render(false); }
 });
 
 async function go(){
   readSettings();
-  if (!apiKey){ openKey(); return; }
   skip = new Set();
   $('go').disabled = true; $('sum').className = ''; $('plan').innerHTML = '';
   try {
@@ -639,7 +676,7 @@ $('keySave').addEventListener('click', () => {
   if (apiKey && $('orig').value && $('dest').value) go();
 });
 setTraffic();
-if (!apiKey) msg('Toca "Claves" y pega tu clave gratuita de Open Charge Map.', 'warn');
+if (!apiKey) msg('Usando cargadores de OpenStreetMap. Con una clave de Open Charge Map (en "Claves") se suman más cargadores y mejores datos de potencia.');
 }
 </script>
 </body>
