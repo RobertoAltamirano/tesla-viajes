@@ -1,8 +1,8 @@
-# Viajes en Model Y
+# Ruta y carga
 
-Planificador de viajes para el navegador del Tesla Model Y que usa cargadores públicos (no Tesla) de [Open Charge Map](https://openchargemap.org).
+Planificador de viajes para el navegador del auto (Tesla u otros eléctricos) que usa cargadores públicos (no Tesla) de [Open Charge Map](https://openchargemap.org).
 
-- Escribe origen y destino (o usa tu ubicación), elige versión del auto y % de batería.
+- Escribe origen y destino (o usa tu ubicación), elige marca y modelo y % de batería.
 - Calcula la ruta (OSRM), busca cargadores CCS2 / Tipo 2 a lo largo del camino y propone paradas con % de llegada, % objetivo y minutos de carga estimados.
 - "No usar este" descarta un cargador y recalcula.
 
