@@ -99,8 +99,9 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
 #plan li:last-child{border-bottom:0}
 .ic{grid-row:span 3;width:40px;height:40px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-weight:600;font-size:15px;color:var(--ink);overflow:hidden;position:relative}
 .ic.end{background:var(--ink);color:var(--card)}
-.ic img{width:70%;height:70%;object-fit:contain}
-.ic .n{position:absolute;right:-1px;bottom:-1px;min-width:18px;height:18px;border-radius:9px;background:var(--blue);color:#fff;font-size:11px;display:grid;place-items:center;border:2px solid var(--card)}
+.ic.tile{background:none;border-radius:10px;overflow:visible}
+.ic.tile svg{display:block}
+.ic .n{position:absolute;right:-5px;bottom:-5px;min-width:18px;height:18px;border-radius:9px;background:var(--blue);color:#fff;font-size:11px;display:grid;place-items:center;border:2px solid var(--card)}
 #plan h3{margin:0;font-size:17px;font-weight:600;line-height:1.25}
 .sub{font-size:13px;color:var(--mute);grid-column:2}
 .right{text-align:right;grid-row:span 2}
@@ -115,12 +116,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
 .note{font-size:12px;color:var(--soft);margin-top:20px;line-height:1.5}
 
 /* marcadores */
-.lg{width:34px;height:34px;border-radius:50%;background:#fff;display:grid;place-items:center;overflow:hidden;box-shadow:0 1px 5px rgba(0,0,0,.35);font:600 11px/1 Figtree,system-ui,sans-serif;color:#171a20;border:2px solid #fff}
-.lg.ac{width:26px;height:26px;opacity:.85}
-.lg img{width:74%;height:74%;object-fit:contain}
-.stopmk{position:relative;width:46px;height:46px}
-.stopmk .lg{width:46px;height:46px;border:3px solid var(--blue)}
-.stopmk b{position:absolute;right:-5px;top:-5px;min-width:22px;height:22px;border-radius:11px;background:var(--blue);color:#fff;font:600 12px/1 Figtree,sans-serif;display:grid;place-items:center;border:2px solid #fff}
+.pin{display:block;overflow:visible;filter:drop-shadow(0 2px 3px rgba(0,0,0,.35))}
 .ep{width:22px;height:22px;border-radius:50%;background:#fff;border:6px solid #171a20;box-shadow:0 1px 5px rgba(0,0,0,.35)}
 .ep.b{border-radius:5px}
 .leaflet-popup-content-wrapper{border-radius:12px;background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
@@ -445,23 +441,58 @@ function plan(rt, all){
   return {stops, endSoc: soc - (rt.km - pos) / kmpp, warn, kmpp, cands};
 }
 
-// ---------- logos de operadores ----------
-const KNOWN = [[/copec|voltex/i,'copec.cl'],[/enel/i,'enelx.com'],[/engie/i,'engie.cl'],[/shell/i,'shell.cl'],[/tesla/i,'tesla.com'],
-  [/aramco/i,'aramco.cl'],[/petrobras/i,'petrobras.cl'],[/mall ?plaza/i,'mallplaza.com'],[/cencosud|jumbo/i,'cencosud.com'],[/ionity/i,'ionity.eu'],[/abb/i,'abb.com'],[/evergo/i,'evergo.com']];
-function domainOf(c){
-  for (const [re, d] of KNOWN) if (re.test(c.op) || re.test(c.name)) return d;
-  try { if (c.web) return new URL(/^https?:/i.test(c.web) ? c.web : 'https://' + c.web).hostname.replace(/^www\./, ''); } catch(e){}
-  return '';
+// ---------- íconos vectoriales de operadores ----------
+// Logos reales solo donde existe un SVG libre (Simple Icons, CC0): Shell, Tesla, ABB.
+// El resto: pin con el color de la marca y su monograma; sin operador conocido, un rayo.
+const GLYPH = {
+  shell:'M12 .863C5.34.863 0 6.251 0 12.98c0 .996.038 1.374.246 2.33l3.662 2.71.57 4.515h6.102l.326.227c.377.262.705.375 1.082.375.352 0 .732-.101 1.024-.313l.39-.289h6.094l.563-4.515 3.695-2.71c.208-.956.246-1.334.246-2.33C24 6.252 18.661.863 12 .863zm.996 2.258c.9 0 1.778.224 2.512.649l-2.465 12.548 3.42-12.062c1.059.36 1.863.941 2.508 1.814l.025.034-4.902 10.615 5.572-9.713.033.03c.758.708 1.247 1.567 1.492 2.648l-6.195 7.666 6.436-6.5.01.021c.253.563.417 1.36.417 1.996 0 .509-.024.712-.164 1.25l-3.554 2.602-.467 3.71h-4.475l-.517.395c-.199.158-.482.266-.682.266-.199 0-.483-.108-.682-.266l-.517-.394H6.322l-.445-3.61-3.627-2.666c-.11-.436-.16-.83-.16-1.261 0-.72.159-1.490.426-2.053l.013-.024 6.45 6.551L2.75 9.621c.25-1.063.874-2.09 1.64-2.713l5.542 9.776L4.979 6.1c.555-.814 1.45-1.455 2.546-1.827l3.424 12.069L8.355 3.816l.055-.03c.814-.45 1.598-.657 2.457-.657.195 0 .286.004.528.03l.587 13.05.46-13.059c.224-.025.309-.029.554-.029z',
+  tesla:'M12 5.362l2.475-3.026s4.245.09 8.471 2.054c-1.082 1.636-3.231 2.438-3.231 2.438-.146-1.439-1.154-1.79-4.354-1.79L12 24 8.619 5.034c-3.18 0-4.188.354-4.335 1.792 0 0-2.146-.795-3.229-2.43C5.280 2.431 9.525 2.34 9.525 2.34L12 5.362l-.004.002H12v-.002zm0-3.899c3.415-.03 7.326.528 11.328 2.28.535-.968.672-1.395.672-1.395C19.625.612 15.528.015 12 0 8.472.015 4.375.61 0 2.349c0 0 .195.525.672 1.396C4.674 1.989 8.585 1.435 12 1.460v.003z',
+  abb:'M13.086 16.594v-4.427h3.035c.25.418.362.947.362 1.476 0 1.559-1.17 2.867-2.84 2.951zm-.279-4.455v4.455h-2.784v-4.455zm3.147-.278h-2.868V7.406h.668c1.086 0 1.949.863 1.949 1.949 0 .64-.334 1.225-.835 1.587.417.223.807.529 1.086.919m-3.147-4.455v4.455h-2.784V7.406zm7.796 9.188v-4.427h3.035c.251.418.362.947.362 1.476 0 1.559-1.169 2.867-2.84 2.951zm-.278-4.455v4.455h-2.784v-4.455zm3.146-.278h-2.868V7.406h.668c1.086 0 1.949.863 1.949 1.949 0 .64-.334 1.225-.835 1.587.418.223.808.529 1.086.919m-3.146-4.455v4.455h-2.784V7.406zM1.587 12.139h2.868v2.506H2.979l-.668 1.949H0zm2.868-4.733v4.455H1.671l1.587-4.455zm.278 7.239v-2.506h2.868l1.587 4.455H6.877l-.668-1.949zm2.784-2.784H4.733V7.406H5.930z',
+  bolt:'M13.5 1.5 4 13.6h6.6L9.4 22.5 19 10.2h-6.6z'
+};
+// [patrón, fondo, color del símbolo, glifo o monograma]
+const BRANDS = [
+  [/shell/i, '#fbce07', '#dd1d21', 'shell'],
+  [/tesla|supercharg/i, '#e31937', '#fff', 'tesla'],
+  [/\babb\b/i, '#ff000f', '#fff', 'abb'],
+  [/copec|voltex/i, '#0b3d91', '#fff', 'bolt'],
+  [/enel/i, '#e6007e', '#fff', 'eX'],
+  [/engie/i, '#00aaff', '#fff', 'E'],
+  [/aramco/i, '#00a3e0', '#fff', 'A'],
+  [/petrobras/i, '#008542', '#ffcc29', 'BR'],
+  [/mall ?plaza/i, '#262626', '#fff', 'MP'],
+  [/cencosud|jumbo/i, '#0072ce', '#fff', 'C'],
+  [/ionity/i, '#0b1f3a', '#fff', 'I'],
+  [/evergo/i, '#00a870', '#fff', 'e'],
+  [/chargepoint/i, '#f26b21', '#fff', 'CP']
+];
+const PALETTE = ['#4a5568','#2f6f73','#6b4f8a','#8a5a3c','#3d5a8a','#7a3e4f'];
+function brandOf(c){
+  for (const [re, bg, fg, g] of BRANDS) if (re.test(c.op) || re.test(c.name)) return {bg, fg, g};
+  const op = c.op && !/unknown|desconocido|\(business owner|private/i.test(c.op) ? c.op : '';
+  if (!op) return {bg:'#2b2f36', fg:'#fff', g:'bolt'};
+  const w = op.split(/[\s\-/]+/).filter(x => /^[a-z0-9]/i.test(x));
+  let h = 0; for (const ch of op) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return {bg:PALETTE[h % PALETTE.length], fg:'#fff', g:(w[0][0] + (w[1] ? w[1][0] : '')).toUpperCase()};
 }
-function initials(c){
-  const w = (c.op && !/unknown|desconocido|\(business owner/i.test(c.op) ? c.op : '').split(/[\s\-/]+/).filter(x => /^[a-z0-9]/i.test(x));
-  return w.length ? (w[0][0] + (w[1] ? w[1][0] : '')).toUpperCase() : 'EV';
+// símbolo centrado en (cx, cy) con tamaño s
+function glyph(b, cx, cy, s){
+  if (GLYPH[b.g]) return `<svg x="${cx - s/2}" y="${cy - s/2}" width="${s}" height="${s}" viewBox="0 0 24 24"><path fill="${b.fg}" d="${GLYPH[b.g]}"/></svg>`;
+  const fs = b.g.length > 1 ? s * 0.62 : s * 0.85;
+  return `<text x="${cx}" y="${cy + fs * 0.36}" text-anchor="middle" font-family="Figtree,system-ui,sans-serif" font-weight="700" font-size="${fs}" fill="${b.fg}">${esc(b.g)}</text>`;
 }
-function logoImg(c){
-  const d = domainOf(c), ini = esc(initials(c));
-  return d ? `<img alt="" src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(d)}" onload="if(this.naturalWidth<=16)this.parentNode.textContent='${ini}'" onerror="this.parentNode.textContent='${ini}'">` : ini;
+const PIN = 'M18 45.5c-.9 0-1.6-.7-2.6-2C9.8 36.4 2 27.9 2 18a16 16 0 0 1 32 0c0 9.9-7.8 18.4-13.4 25.5-1 1.3-1.7 2-2.6 2z';
+// pin del mapa; n = número de parada (opcional)
+function pinSvg(c, scale=1, n){
+  const b = brandOf(c), w = 36 * scale, h = 47 * scale;
+  const badge = n ? `<circle cx="31" cy="6" r="6.5" fill="#3e6ae1" stroke="#fff" stroke-width="1.5"/><text x="31" y="9" text-anchor="middle" font-family="Figtree,system-ui,sans-serif" font-weight="700" font-size="8.5" fill="#fff">${n}</text>` : '';
+  return `<svg class="pin" width="${w}" height="${h}" viewBox="-2 -2 40 50"><path d="${PIN}" fill="${b.bg}" stroke="rgba(255,255,255,.95)" stroke-width="1.6"/>${glyph(b, 18, 18, 19)}${badge}</svg>`;
 }
-const logo = (c, cls='') => `<div class="lg ${cls}" title="${esc(c.op)}">${logoImg(c)}</div>`;
+// ícono cuadrado para la lista
+function tileSvg(c){
+  const b = brandOf(c);
+  return `<svg width="40" height="40" viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="${b.bg}"/>${glyph(b, 20, 20, 22)}</svg>`;
+}
 const gmaps = c => `https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lon}`;
 
 // ---------- dibujo ----------
@@ -477,14 +508,14 @@ function render(fit){
   const used = new Set(P.stops.map(s => s.c.id));
   P.cands.forEach(c => {
     if (used.has(c.id)) return;
-    const sz = c.isDC ? 34 : 26;
-    L.marker([c.lat, c.lon], {icon:L.divIcon({className:'', html:logo(c, c.isDC ? '' : 'ac'), iconSize:[sz,sz], iconAnchor:[sz/2,sz/2]})})
+    const k = c.isDC ? 0.9 : 0.7;
+    L.marker([c.lat, c.lon], {icon:L.divIcon({className:'', html:pinSvg(c, k), iconSize:[36*k, 47*k], iconAnchor:[18*k, 46*k], popupAnchor:[0, -40*k]})})
       .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.op)}<br>${Math.round(c.kw)} kW · ${esc(c.plugs)}<br>km ${Math.round(c.km)} · ${c.off.toFixed(1)} km de la ruta`).addTo(layer);
   });
   L.marker([a.lat, a.lon], {icon:L.divIcon({className:'', html:'<div class="ep"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(layer);
   L.marker([b.lat, b.lon], {icon:L.divIcon({className:'', html:'<div class="ep b"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(layer);
   P.stops.forEach((s, i) => L.marker([s.c.lat, s.c.lon], {zIndexOffset:500,
-      icon:L.divIcon({className:'', html:`<div class="stopmk">${logo(s.c)}<b>${i+1}</b></div>`, iconSize:[46,46], iconAnchor:[23,23]})})
+      icon:L.divIcon({className:'', html:pinSvg(s.c, 1.3, i+1), iconSize:[47, 61], iconAnchor:[23.5, 60], popupAnchor:[0, -54]})})
     .bindPopup(`<b>${esc(s.c.name)}</b><br>${Math.round(s.c.kw)} kW · ${Math.round(s.arrive)}% → ${Math.round(s.target)}% · ${fmtMin(s.min)}`).addTo(layer));
   if (fit){
     const wide = innerWidth > 760;
@@ -499,7 +530,7 @@ function render(fit){
   let html = `<li><div class="ic">A</div><h3>${esc(short(a.name))}</h3><div class="right"><b>${S.soc}%</b><span>al salir</span></div><div class="sub">${fmtMin(rt.min)} manejando · ${fmtMin(chargeT)} cargando</div></li>`;
   P.stops.forEach((s, i) => {
     const c = s.c;
-    html += `<li><div class="ic">${logoImg(c)}<span class="n">${i+1}</span></div>
+    html += `<li><div class="ic tile">${tileSvg(c)}<span class="n">${i+1}</span></div>
       <h3>${esc(c.name)}</h3>
       <div class="right"><b>${fmtMin(s.min)}</b><span>cargando</span></div>
       <div class="sub">${esc([c.op, c.town].filter(Boolean).join(' · '))}</div>
