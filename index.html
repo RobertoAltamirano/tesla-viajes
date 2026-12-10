@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
 /* Estilo de pantalla de auto: mapa a pantalla completa, una tarjeta flotante sobria,
    grises neutros, un solo azul de acción, cifras grandes y etiquetas pequeñas. */
@@ -23,8 +24,8 @@
 html,body{margin:0;height:100%;overflow:hidden;background:var(--map);color:var(--ink);font:17px/1.4 Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 #map{position:fixed;inset:0;background:var(--map)}
 /* mapa apagado como en la pantalla del auto */
-.leaflet-tile-pane{filter:grayscale(.75) contrast(.92) brightness(1.04)}
-:root[data-mode=night] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.8) contrast(.9)}
+:root:not(.vec) .leaflet-tile-pane{filter:grayscale(.75) contrast(.92) brightness(1.04)}
+:root:not(.vec)[data-mode=night] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) grayscale(.8) brightness(.8) contrast(.9)}
 .leaflet-control-zoom{border:0!important;box-shadow:var(--shadow)!important;border-radius:12px!important;overflow:hidden}
 .leaflet-control-zoom a{width:48px!important;height:48px!important;line-height:48px!important;font-size:22px!important;background:var(--card)!important;color:var(--ink)!important;border-color:var(--line)!important}
 .leaflet-control-attribution{background:transparent!important;color:var(--soft)!important;font-size:11px}
@@ -209,7 +210,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
   <div id="msg" role="status"></div>
   <div id="sum"></div>
   <ol id="plan"></ol>
-  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: OpenStreetMap y Open Charge Map · Mapa: © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
+  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: OpenStreetMap y Open Charge Map · Mapa: OpenFreeMap, © OpenMapTiles, © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
 </div>
 </section>
 
@@ -224,6 +225,8 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
 </div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -347,7 +350,17 @@ let tiles;
 function setMode(m){
   S.mode = m; document.documentElement.dataset.mode = m;
   $('modeBtn').textContent = m === 'night' ? 'Día' : 'Noche';
-  if (!tiles) tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+  // Mapa vectorial (OpenFreeMap, sin clave): nítido, estilos claro y oscuro. Si el navegador no tiene WebGL, mapa OSM clásico.
+  const style = 'https://tiles.openfreemap.org/styles/' + (m === 'night' ? 'dark' : 'positron');
+  if (tiles && tiles.getMaplibreMap){ tiles.getMaplibreMap().setStyle(style); }
+  else if (!tiles){
+    let gl = false;
+    try { gl = !!(L.maplibreGL && window.maplibregl && document.createElement('canvas').getContext('webgl')); } catch(e){}
+    if (gl){
+      tiles = L.maplibreGL({style, attribution:'<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap'}).addTo(map);
+      document.documentElement.classList.add('vec');
+    } else tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+  }
   if (routeLine) routeLine.setStyle(lineStyle());
   if (typeof $ === 'function' && trafLayer !== undefined) setTraffic();
 }
