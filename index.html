@@ -358,6 +358,16 @@ function setMode(m){
     try { gl = !!(L.maplibreGL && window.maplibregl && document.createElement('canvas').getContext('webgl')); } catch(e){}
     if (gl){
       tiles = L.maplibreGL({style, attribution:'<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap'}).addTo(map);
+      // nombres en español (el estilo trae inglés por defecto)
+      const ml = tiles.getMaplibreMap();
+      ml.on('styledata', () => {
+        for (const l of ml.getStyle().layers || []){
+          if (l.type === 'symbol' && l.layout && l.layout['text-field'] && !l.metadata?.es){
+            ml.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:es'], ['get', 'name'], ['get', 'name_int']]);
+            l.metadata = {...(l.metadata || {}), es:true};
+          }
+        }
+      });
       document.documentElement.classList.add('vec');
     } else tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
   }
