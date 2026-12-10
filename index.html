@@ -460,12 +460,18 @@ async function fromOCM(boxes){
 const kwOf = v => { const m = String(v || '').replace(',', '.').match(/[\d.]+/); if (!m) return 0; const x = parseFloat(m[0]); return /kw/i.test(v) ? x : x > 1000 ? x / 1000 : x; };
 async function fromOSM(boxes){
   const q = '[out:json][timeout:60];(' + boxes.map(b => `nwr["amenity"="charging_station"](${b[2]},${b[1]},${b[0]},${b[3]});`).join('') + ');out center tags;';
+  // Overpass falla seguido: se consulta a varios servidores a la vez, se reintenta una vez
+  // y la respuesta se guarda 7 días en el navegador para la misma zona.
+  const ck = 'mytrip.osm.' + boxes.map(b => b.map(x => x.toFixed(1)).join(',')).join('|');
   let j = null;
-  for (const u of ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter']){
-    try {
-      const r = await fetch(u, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-      if (r.ok){ j = await r.json(); break; }
-    } catch(e){ console.warn(u, e); }
+  try { const c = store.get(ck, null); if (c && Date.now() - c.t < 7*864e5) j = c.j; } catch(e){}
+  const servers = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  const ask = u => { const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 30000);
+    return fetch(u, {method:'POST', signal:ac.signal, body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}})
+      .then(r => r.ok ? r.json() : Promise.reject(r.status)).then(x => x.elements ? x : Promise.reject('sin datos')).finally(() => clearTimeout(tm)); };
+  for (let round = 0; !j && round < 2; round++){
+    try { j = await Promise.any(servers.map(ask)); try { localStorage.setItem(ck, JSON.stringify({t:Date.now(), j})); } catch(e){} }
+    catch(e){ console.warn('Overpass', e); if (round === 0) await new Promise(r => setTimeout(r, 3000)); }
   }
   if (!j) throw new Error('Overpass no respondió');
   const out = [];
@@ -501,7 +507,7 @@ async function chargersAlong(rt){
   const jobs = [fromOSM(boxes).catch(e => { console.warn(e); return null; })];
   if (apiKey) jobs.push(fromOCM(boxes));
   const [osm, ocm = []] = await Promise.all(jobs);
-  if (!osm && !apiKey) throw new Error('No pude consultar los cargadores de OpenStreetMap. Intenta de nuevo en un minuto.');
+  if (!osm && !apiKey) throw new Error('El servicio de cargadores de OpenStreetMap no respondió. Intenta en un minuto, o agrega la clave de Open Charge Map en "Claves" para tener una segunda fuente.');
   // OCM primero (mejores datos de potencia); un punto de OSM a menos de 120 m de uno de OCM se considera el mismo
   const all = [...ocm];
   for (const c of osm || []) if (!ocm.some(o => hav(o, c) < 0.12)) all.push(c);
