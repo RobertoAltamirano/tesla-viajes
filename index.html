@@ -362,10 +362,10 @@ function setMode(m){
       const ml = tiles.getMaplibreMap();
       ml.on('styledata', () => {
         for (const l of ml.getStyle().layers || []){
-          if (l.type === 'symbol' && l.layout && l.layout['text-field'] && !l.metadata?.es){
-            ml.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:es'], ['get', 'name'], ['get', 'name_int']]);
-            l.metadata = {...(l.metadata || {}), es:true};
-          }
+          const es = ['coalesce', ['get', 'name:es'], ['get', 'name'], ['get', 'name_int']];
+          if (l.type === 'symbol' && l.layout && l.layout['text-field'] && /name/.test(JSON.stringify(l.layout['text-field']))
+              && JSON.stringify(ml.getLayoutProperty(l.id, 'text-field')) !== JSON.stringify(es))
+            ml.setLayoutProperty(l.id, 'text-field', es);
         }
       });
       document.documentElement.classList.add('vec');
