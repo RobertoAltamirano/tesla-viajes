@@ -49,6 +49,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--map);color:var(-
 .od button{width:46px;height:46px;border:0;border-radius:10px;background:none;color:var(--mute);cursor:pointer;display:grid;place-items:center}
 .od button:active{background:var(--line)}
 .od svg{width:22px;height:22px}
+#sug{position:absolute;left:0;right:0;z-index:20;background:var(--card);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;display:none;margin-top:6px}
+#sug.on{display:block}
+#sug button{display:block;width:100%;height:auto;min-height:60px;text-align:left;padding:10px 16px;border-radius:0;border-bottom:1px solid var(--line);color:var(--ink);place-items:initial}
+#sug button:last-child{border-bottom:0}
+#sug button.act,#sug button:hover{background:var(--fill)}
+#sug b{display:block;font-size:17px;font-weight:600}
+#sug span{display:block;font-size:13px;color:var(--mute)}
+#sug em{font-style:normal;color:var(--amber)}
 .resolved{font-size:13px;color:var(--soft);padding:6px 2px 0;min-height:1.4em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .lbl{font-size:13px;color:var(--mute);margin:16px 0 6px}
@@ -158,7 +166,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
   </div>
 
   <form id="f" autocomplete="off">
-    <div class="od">
+    <div class="od" id="od">
       <div class="f"><span class="mk"></span><input id="orig" placeholder="Desde" aria-label="Desde" required>
         <button type="button" id="here" aria-label="Usar mi ubicación"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></div>
       <div class="f"><span class="mk"></span><input id="dest" placeholder="Hasta" aria-label="Hasta" required>
@@ -668,6 +676,72 @@ async function go(){
 function changed(){ if (last){ readSettings(); render(false); } }
 $('f').addEventListener('submit', e => { e.preventDefault(); go(); });
 ['res','max','cons','minkw','det','arr','soc','ckwh','cdc','cac','tsla','ac'].forEach(k => $(k).addEventListener('change', changed));
+
+// ---------- autocompletado de direcciones (Photon, de OpenStreetMap) ----------
+const sug = document.createElement('div'); sug.id = 'sug'; sug.setAttribute('role', 'listbox'); $('od').appendChild(sug);
+let sugFor = null, sugItems = [], sugAct = -1, sugTimer = 0, sugSeq = 0;
+const uniq = a => a.filter((x, i) => x && a.indexOf(x) === i);
+function photonItem(f, num){
+  const p = f.properties, [lon, lat] = f.geometry.coordinates;
+  const street = p.street || (p.type === 'street' ? p.name : '');
+  let title = street ? `${street} ${p.housenumber || num || ''}`.trim() : p.name;
+  if (p.name && street && p.name !== street && p.type !== 'street') title = `${p.name} · ${street} ${p.housenumber || ''}`.trim();
+  const area = uniq([p.district, p.city, p.state && p.state.replace(/^Región (de |del )?/, '')]).filter(x => x !== street && x !== p.name);
+  if (p.countrycode && p.countrycode !== 'CL') area.push(p.country);
+  return {lat, lon, title, sub: area.join(', '), approx: !!(num && !p.housenumber), cc:p.countrycode, key:(title + '|' + area[0]).toLowerCase()};
+}
+async function photon(q, n){
+  const u = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${n}&lat=-33.45&lon=-70.66`;
+  const j = await getJSON(u); return j.features || [];
+}
+async function suggest(input){
+  const q = input.value.trim(), seq = ++sugSeq;
+  if (q.length < 3 || /^-?\d+(\.\d+)?\s*,/.test(q)){ closeSug(); return; }
+  const m = q.match(/^(.*?\D)\s+(\d+[a-zA-Z]?)\s*(,.*)?$/); // "Upsala 357" -> calle + número
+  try {
+    const [full, streets] = await Promise.all([photon(q, 8), m ? photon(m[1] + (m[3] || ''), 10) : Promise.resolve([])]);
+    if (seq !== sugSeq) return;
+    let items = full.map(f => photonItem(f));
+    // la misma calle en otras comunas, aunque el mapa no tenga ese número exacto
+    if (m) streets.filter(f => f.properties.type === 'street').forEach(f => items.push(photonItem(f, m[2])));
+    const cl = items.filter(i => i.cc === 'CL');
+    items = (cl.length ? cl.concat(items.filter(i => i.cc !== 'CL')) : items);
+    const seen = new Set(); items = items.filter(i => !seen.has(i.key) && seen.add(i.key)).slice(0, 6);
+    showSug(input, items);
+  } catch(e){ console.warn(e); }
+}
+function showSug(input, items){
+  sugFor = input; sugItems = items; sugAct = -1;
+  if (!items.length || document.activeElement !== input){ closeSug(); return; }
+  const row = input.closest('.f');
+  sug.style.top = (row.offsetTop + row.offsetHeight) + 'px';
+  sug.innerHTML = items.map((it, i) => `<button type="button" role="option" data-i="${i}"><b>${esc(it.title)}</b><span>${esc(it.sub)}${it.approx ? ' · <em>número aproximado</em>' : ''}</span></button>`).join('');
+  sug.classList.add('on');
+}
+function closeSug(){ sug.classList.remove('on'); sugItems = []; sugAct = -1; }
+function pick(i){
+  const it = sugItems[i], input = sugFor; if (!it) return;
+  const label = it.sub ? `${it.title}, ${it.sub.split(', ')[0]}` : it.title;
+  input.value = label;
+  pts[input.id] = {lat:it.lat, lon:it.lon, name:`${it.title}, ${it.sub}`, q:label};
+  closeSug();
+  if (input.id === 'orig' && !$('dest').value) $('dest').focus();
+}
+sug.addEventListener('pointerdown', e => e.preventDefault()); // que el campo no pierda el foco
+sug.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) pick(+b.dataset.i); });
+['orig', 'dest'].forEach(id => {
+  const el = $(id);
+  el.addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(() => suggest(el), 300); });
+  el.addEventListener('blur', () => setTimeout(closeSug, 150));
+  el.addEventListener('keydown', e => {
+    if (!sug.classList.contains('on')) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault(); sugAct = (sugAct + (e.key === 'ArrowDown' ? 1 : -1) + sugItems.length) % sugItems.length;
+      [...sug.children].forEach((b, i) => b.classList.toggle('act', i === sugAct));
+    } else if (e.key === 'Enter' && sugAct >= 0){ e.preventDefault(); pick(sugAct); }
+    else if (e.key === 'Escape') closeSug();
+  });
+});
 
 $('swap').addEventListener('click', () => {
   [$('orig').value, $('dest').value] = [$('dest').value, $('orig').value];
