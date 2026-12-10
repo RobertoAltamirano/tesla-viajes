@@ -705,7 +705,7 @@ async function suggest(input){
     // la misma calle en otras comunas, aunque el mapa no tenga ese número exacto
     if (m) streets.filter(f => f.properties.type === 'street').forEach(f => items.push(photonItem(f, m[2])));
     const cl = items.filter(i => i.cc === 'CL');
-    items = (cl.length ? cl.concat(items.filter(i => i.cc !== 'CL')) : items);
+    items = cl.length ? cl : items.filter(i => ['AR','PE','BO'].includes(i.cc)); // Chile primero; si no hay, países vecinos
     const seen = new Set(); items = items.filter(i => !seen.has(i.key) && seen.add(i.key)).slice(0, 6);
     showSug(input, items);
   } catch(e){ console.warn(e); }
