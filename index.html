@@ -210,7 +210,7 @@ ol#plan{list-style:none;margin:6px 0 0;padding:0}
   <div id="msg" role="status"></div>
   <div id="sum"></div>
   <ol id="plan"></ol>
-  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores: OpenStreetMap y Open Charge Map · Mapa: OpenFreeMap, © OpenMapTiles, © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
+  <p class="note">Tiempos estimados con una curva de carga típica para cada auto. El consumo real sube con velocidad, frío, viento y pendientes. Confirma en la app del operador que el cargador esté disponible. Cargadores en Chile: <a href="https://cargadorespublicos.cl/" target="_blank" rel="noopener">registro oficial de la SEC y el Ministerio de Energía</a>, más OpenStreetMap y Open Charge Map · Mapa: OpenFreeMap, © OpenMapTiles, © OpenStreetMap · Rutas: OSRM o TomTom (con tráfico).</p>
 </div>
 </section>
 
@@ -430,7 +430,8 @@ async function route(a, b){
   return {coords, samples, km, min, delay};
 }
 
-// Cargadores de dos fuentes: OpenStreetMap (sin clave) y Open Charge Map (si hay clave). Se unen y se quitan duplicados.
+// Cargadores de tres fuentes, de mejor a peor: el registro oficial chileno (SEC, sin clave),
+// Open Charge Map (si hay clave) y OpenStreetMap (sin clave). Se unen y se quitan duplicados.
 function routeBoxes(rt){
   const pad = 0.08, chunk = 100, s = rt.samples, boxes = [];
   for (let start = 0; start < s.length; ){
@@ -512,15 +513,87 @@ async function fromOSM(boxes){
   }
   return out;
 }
+// Registro oficial de la SEC y el Ministerio de Energía: potencia de cada conector, estado en línea y precio.
+// Pesa unos 3 MB, así que se guarda resumido: sirve 10 minutos, o 30 días (sin estado) si el sitio no responde.
+const SEC_URL = 'https://cargadorespublicos.cl/api/data', SEC_KEY = 'mytrip.sec.v1';
+const SEC_OPS = {'COPEC VOLTEX':'Copec Voltex', 'ENEL X':'Enel X', 'ENERLINK CHILE SPA':'Enerlink', 'CHILQUINTA':'Chilquinta', 'EDELMAG S.A.':'Edelmag', 'TE MOBILITY':'TE Mobility', 'TESLA CHILE SPA':'Tesla', 'SIN OPERADOR INFORMADO':''};
+const isOn = s => s === 'DISPONIBLE' || s === 'OCUPADO';
+function secHours(o){
+  if (!o || o.twentyfourseven) return '';
+  const h = o.regular_hours || [], one = new Set(h.map(x => x.period_begin + ' a ' + x.period_end));
+  return h.length === 7 && one.size === 1 ? 'Horario ' + [...one][0] : h.length ? 'Horario limitado' : '';
+}
+function secSite(l){
+  const lat = +l.coordinates?.latitude, lon = +l.coordinates?.longitude;
+  if (!lat || !lon) return null;
+  const rawOp = l.OPC?.normalized_name || l.OPC?.name || '', name = String(l.name || '').replace(/\s+/g, ' ').trim();
+  if (/\bprueba\b/i.test(rawOp + ' ' + name)) return null;
+  const op = SEC_OPS[rawOp.toUpperCase()] ?? rawOp;
+  const s = {id:'sec' + l.location_id, lat, lon, name:name || 'Electrolinera', town:l.commune || '', op,
+    isTesla:/tesla|supercharg/i.test(op + ' ' + name), src:'sec', link:'https://cargadorespublicos.cl/'};
+  // El mapa oficial tampoco muestra los puntos privados ni los que aún no tienen conexión eléctrica.
+  // Se conservan como "off" para que una estimación de OpenStreetMap no los reviva.
+  const off = {...s, off_:true};
+  if (l.institucion_privada || l.connected_to_electrical_grid === false) return off;
+  const cs = (l.evses || []).flatMap(e => (e.connectors || []).map(c => ({
+    dc: c.power_type === 'DC' && /ccs 2/i.test(c.standard), ac: c.power_type === 'AC' && /tipo 2/i.test(c.standard),
+    kw: Math.min(c.max_electric_power || 0, e.max_electric_power || Infinity), st:c.status, excl:!!e.uso_exclusivo,
+    price: (c.tariffs || []).flatMap(t => t.elements?.price_components || []).find(x => x.tariff_dimension === 'ENERGIA')?.price || 0
+  }))).filter(c => (c.dc || c.ac) && c.kw > 0 && c.st !== 'NO DISPONIBLE');
+  if (!cs.length) return off;
+  // De los conectores del sitio se usa el mejor grupo que esté en línea; si no hay, el que esté fuera de línea.
+  const dcs = cs.filter(c => c.dc), kind = dcs.length ? dcs : cs;
+  const good = kind.filter(c => isOn(c.st) && !c.excl), use = good.length ? good : kind;
+  const kw = Math.max(...use.map(c => c.kw)), top = use.filter(c => c.kw === kw);
+  const isDC = !!dcs.length;
+  return {...s, isDC, kw: isDC ? kw : Math.min(kw, 22), n:use.length,
+    plugs:[isDC && 'CCS2', cs.some(c => c.ac) && 'Tipo 2'].filter(Boolean).join(' · '),
+    on: good.length > 0, free: use.filter(c => c.st === 'DISPONIBLE').length, excl: use.every(c => c.excl),
+    price: top.find(c => c.price)?.price || 0, hours:secHours(l.opening_times)};
+}
+async function fromSEC(boxes){
+  if (!boxes.some(b => b[0] > -56.5 && b[2] < -17 && b[1] < -66)) return []; // ruta fuera de Chile
+  const old = store.get(SEC_KEY, null);
+  let list = old && Date.now() - old.t < 10*6e4 ? old.list : null;
+  if (!list){
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 30000);
+    try {
+      const r = await fetch(SEC_URL, {signal:ac.signal});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (!Array.isArray(j) || !j.length) throw new Error('respuesta vacía');
+      list = j.map(secSite).filter(Boolean);
+      try { localStorage.setItem(SEC_KEY, JSON.stringify({t:Date.now(), list})); } catch(e){}
+    } catch(e){
+      if (!old || Date.now() - old.t > 30*864e5) throw e;
+      console.warn('Registro oficial no disponible, uso la copia guardada', e);
+      list = old.list.map(c => ({...c, on:null, free:null}));
+    } finally { clearTimeout(tm); }
+  }
+  return list.filter(c => boxes.some(b => c.lat <= b[0] && c.lat >= b[2] && c.lon >= b[1] && c.lon <= b[3])).map(c => ({...c}));
+}
+// Mismo cargador en dos fuentes: a menos de 120 m, o a menos de 400 m si es de la misma marca.
+const brandIx = c => BRANDS.findIndex(([re]) => re.test(c.op) || re.test(c.name));
+function sameSite(a, b){
+  const d = hav(a, b); if (d < 0.12) return true;
+  const i = d < 0.4 ? brandIx(a) : -1; return i >= 0 && i === brandIx(b);
+}
+// 0: en línea según el registro oficial; 1: sin confirmar; 2: potencia estimada
+const trust = c => c.est ? 2 : c.on && !c.excl ? 0 : 1;
+function liveText(c){
+  if (c.src !== 'sec') return '';
+  const st = c.on == null ? '' : !c.on ? 'sin conexión en línea' : c.free ? `${c.free} de ${c.n} ${c.n === 1 ? 'libre' : 'libres'} ahora` : 'ocupado ahora';
+  return [st, c.price ? `$${Math.round(c.price)}/kWh` : '', c.hours].filter(Boolean).join(' · ');
+}
 async function chargersAlong(rt){
   const boxes = routeBoxes(rt);
-  const jobs = [fromOSM(boxes).catch(e => { console.warn(e); return null; })];
-  if (apiKey) jobs.push(fromOCM(boxes));
-  const [osm, ocm = []] = await Promise.all(jobs);
-  if (!osm && !apiKey) throw new Error('El servicio de cargadores de OpenStreetMap no respondió. Intenta en un minuto, o agrega la clave de Open Charge Map en "Claves" para tener una segunda fuente.');
-  // OCM primero (mejores datos de potencia); un punto de OSM a menos de 120 m de uno de OCM se considera el mismo
-  const all = [...ocm];
-  for (const c of osm || []) if (!ocm.some(o => hav(o, c) < 0.12)) all.push(c);
+  const soft = p => p.catch(e => { console.warn(e); return null; });
+  const [sec, osm, ocm] = await Promise.all([soft(fromSEC(boxes)), soft(fromOSM(boxes)), apiKey ? fromOCM(boxes) : []]);
+  if (!sec && !osm && !apiKey) throw new Error('Los servicios de cargadores no respondieron. Intenta en un minuto.');
+  // Manda el registro oficial; las otras fuentes solo agregan lo que falta
+  let all = [...sec || []];
+  for (const list of [ocm, osm || []]) all = all.concat(list.filter(c => !all.some(o => sameSite(o, c))));
+  all = all.filter(c => !c.off_);
   for (const c of all){
     let best = Infinity, bkm = 0;
     for (const sp of rt.samples){ const d = hav(c, sp); if (d < best){ best = d; bkm = sp.km; } }
@@ -550,17 +623,23 @@ function plan(rt, all){
   for (let guard = 0; guard < 40; guard++){
     const reach = pos + (soc - S.res) * kmpp;
     if (pos + (soc - S.arr) * kmpp >= rt.km) break;
-    const pick = list => {
+    const pick = (list, far) => {
       const ok = list.filter(c => c.km > pos + 5 && c.km + c.off*1.3 <= reach);
       if (!ok.length) return null;
       const win = ok.filter(c => c.km >= pos + 0.55*(reach - pos));
-      const pool = win.length ? win : ok;
+      const pool = win.length ? win : far ? [] : ok;
+      if (!pool.length) return null;
       // la potencia útil es lo que el auto acepta, no lo que ofrece el cargador
       const eff = c => c.isDC ? Math.min(c.kw, c0.peak) : Math.min(c.kw, c0.ac);
       return pool.reduce((b, c) => (eff(c) > eff(b) * 1.15 || (eff(c) >= eff(b) / 1.15 && c.km > b.km)) ? c : b);
     };
-    let c = pick(cands.filter(c => c.isDC && c.kw >= S.minkw)) || pick(cands.filter(c => c.isDC));
-    if (!c && S.ac) c = pick(cands);
+    // Primero los confirmados en línea; dentro de cada grupo, mejor los que aprovechan la batería (far)
+    const best = list => {
+      for (const far of [true, false]) for (const t of [0, 1, 2]){ const c = pick(list.filter(c => trust(c) === t), far); if (c) return c; }
+      return null;
+    };
+    let c = best(cands.filter(c => c.isDC && c.kw >= S.minkw)) || best(cands.filter(c => c.isDC));
+    if (!c && S.ac) c = best(cands);
     if (!c){ warn = `No hay cargadores alcanzables después del km ${Math.round(pos)}. Prueba salir con más batería, aumentar el desvío máximo o bajar el % de llegada.`; break; }
     const arrive = soc - (c.km - pos + c.off*1.3) / kmpp;
     const needEnd = S.arr + (rt.km - c.km + c.off*1.3) / kmpp;
@@ -640,7 +719,7 @@ function render(fit){
     if (used.has(c.id)) return;
     const k = c.isDC ? 0.9 : 0.7;
     L.marker([c.lat, c.lon], {icon:L.divIcon({className:'', html:pinSvg(c, k), iconSize:[36*k, 47*k], iconAnchor:[18*k, 46*k], popupAnchor:[0, -40*k]})})
-      .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.op)}<br>${Math.round(c.kw)} kW · ${esc(c.plugs)}<br>km ${Math.round(c.km)} · ${c.off.toFixed(1)} km de la ruta`).addTo(layer);
+      .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.op)}<br>${c.est ? 'aprox. ' : ''}${Math.round(c.kw)} kW · ${esc(c.plugs)}${liveText(c) ? '<br>' + esc(liveText(c)) : ''}<br>km ${Math.round(c.km)} · ${c.off.toFixed(1)} km de la ruta`).addTo(layer);
   });
   L.marker([a.lat, a.lon], {icon:L.divIcon({className:'', html:'<div class="ep"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(layer);
   L.marker([b.lat, b.lon], {icon:L.divIcon({className:'', html:'<div class="ep b"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(layer);
@@ -665,8 +744,11 @@ function render(fit){
       <div class="right"><b>${fmtMin(s.min)}</b><span>cargando</span></div>
       <div class="sub">${esc([c.op, c.town].filter(Boolean).join(' · '))}</div>
       <div class="sub">km ${Math.round(c.km)} · ${Math.round(c.kw)} kW ${esc(c.plugs)}${c.off >= 0.5 ? ' · ' + c.off.toFixed(1) + ' km de desvío' : ''}</div>
+      ${liveText(c) ? `<div class="sub">${esc(liveText(c))}</div>` : ''}
       <div class="socline"><span>${Math.round(s.arrive)}%</span>${socBar(s.arrive, s.target)}<span>${Math.round(s.target)}%</span></div>
       ${c.isDC ? '' : '<div class="slow">Cargador lento (AC): parada larga.</div>'}
+      ${c.on === false ? '<div class="slow">El registro oficial lo muestra sin conexión: puede no estar funcionando. Revísalo en la app del operador.</div>' : ''}
+      ${c.excl ? '<div class="slow">Figura como de uso exclusivo: confirma que puedas usarlo.</div>' : ''}
       ${c.est ? '<div class="slow">Potencia estimada: el mapa no indica sus enchufes. Confírmalo antes de contar con él.</div>' : ''}
       <div class="acts"><a href="${gmaps(c)}" target="_blank" rel="noopener">Navegar</a><a href="${esc(c.link)}" target="_blank" rel="noopener">Detalles</a><button type="button" data-skip="${c.id}">Evitar</button></div></li>`;
   });
@@ -796,7 +878,7 @@ $('keySave').addEventListener('click', () => {
   if (apiKey && $('orig').value && $('dest').value) go();
 });
 setTraffic();
-if (!apiKey) msg('Usando cargadores de OpenStreetMap. Con una clave de Open Charge Map (en "Claves") se suman más cargadores y mejores datos de potencia.');
+if (!apiKey) msg('En Chile, la potencia, el estado y el precio de los cargadores vienen del registro oficial (cargadorespublicos.cl).');
 }
 </script>
 </body>
